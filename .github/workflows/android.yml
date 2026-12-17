@@ -27,6 +27,7 @@ jobs:
 
       - name: Set up Android SDK
         uses: android-actions/setup-android@v3
+        with: accept-sdk-licenses: true
 
       - name: Extract Awaaz project
         run: |
@@ -35,7 +36,7 @@ jobs:
 
       - name: Build APK
         working-directory: project
-        run: gradle assembleDebug
+        run: ./gradlew assembleDebug
 
       - name: Upload APK
         uses: actions/upload-artifact@v4
