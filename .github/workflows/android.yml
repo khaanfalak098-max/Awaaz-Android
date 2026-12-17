@@ -26,8 +26,9 @@ jobs:
           gradle-version: '8.9'
 
       - name: Set up Android SDK
-        uses: android-actions/setup-android@v3
-        with: accept-sdk-licenses: true
+        uses: android-actions/setup-android@v3 
+         with: 
+         accept-sdk-licenses: true
 
       - name: Extract Awaaz project
         run: |
