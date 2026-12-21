@@ -1,0 +1,229 @@
+name: Build APK
+on: [push, workflow_dispatch]
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: '8.9'
+      - name: Write app files
+        run: |
+          mkdir -p src/main/java/com/aman/assistant
+          cat > settings.gradle <<'EOF'
+          pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
+          dependencyResolutionManagement { repositories { google(); mavenCentral() } }
+          rootProject.name = "assistant"
+          EOF
+          cat > build.gradle <<'EOF'
+          plugins { id "com.android.application" version "8.7.3" }
+          android {
+            namespace "com.aman.assistant"
+            compileSdk 34
+            defaultConfig {
+              applicationId "com.aman.assistant"
+              minSdk 26
+              targetSdk 34
+              versionCode 1
+              versionName "1.0"
+            }
+          }
+          EOF
+          cat > src/main/AndroidManifest.xml <<'EOF'
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
+            <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
+            <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/>
+            <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
+            <queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>
+            <application android:label="Aman Assistant" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+              <activity android:name=".Main" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.MAIN"/>
+                  <category android:name="android.intent.category.LAUNCHER"/>
+                </intent-filter>
+              </activity>
+              <receiver android:name=".Main$Alert" android:exported="false"/>
+              <receiver android:name=".Main$Boot" android:exported="true">
+                <intent-filter>
+                  <action android:name="android.intent.action.BOOT_COMPLETED"/>
+                  <action android:name="android.intent.action.MY_PACKAGE_REPLACED"/>
+                  <action android:name="android.intent.action.TIME_SET"/>
+                  <action android:name="android.intent.action.TIMEZONE_CHANGED"/>
+                </intent-filter>
+              </receiver>
+            </application>
+          </manifest>
+          EOF
+          cat > src/main/java/com/aman/assistant/Main.java <<'EOF'
+          package com.aman.assistant;
+
+          import android.app.*;
+          import android.content.*;
+          import android.os.*;
+          import android.speech.tts.TextToSpeech;
+          import android.widget.*;
+          import java.util.*;
+          import java.util.regex.*;
+
+          public class Main extends Activity {
+            static final String DEF = "06:30 Fajr ki namaz\n07:30 Nashta\n13:15 Dopahar ka khana\n13:30 Zuhr ki namaz\n16:45 Asr ki namaz\n17:45 Maghrib ki namaz\n19:00 Raat ka khana\n19:30 Isha ki namaz";
+            static final Pattern LINE = Pattern.compile("([01]?\\d|2[0-3]):([0-5]\\d)\\s+(.+)");
+            TextToSpeech tts;
+            TextView reply;
+
+            static String routine(Context c) {
+              return c.getSharedPreferences("r", 0).getString("r", DEF);
+            }
+
+            static List<String[]> items(String text) {
+              List<String[]> out = new ArrayList<>();
+              for (String s : text.split("\n")) {
+                if (s.trim().isEmpty()) continue;
+                Matcher m = LINE.matcher(s.trim());
+                if (!m.matches() || out.size() >= 100) return null;
+                out.add(new String[]{m.group(1), m.group(2), m.group(3)});
+              }
+              return out;
+            }
+
+            static long next(String[] i) {
+              Calendar c = Calendar.getInstance();
+              c.set(Calendar.HOUR_OF_DAY, Integer.parseInt(i[0]));
+              c.set(Calendar.MINUTE, Integer.parseInt(i[1]));
+              c.set(Calendar.SECOND, 0);
+              c.set(Calendar.MILLISECOND, 0);
+              if (c.getTimeInMillis() <= System.currentTimeMillis()) c.add(Calendar.DATE, 1);
+              return c.getTimeInMillis();
+            }
+
+            static PendingIntent pending(Context c, int id, String name) {
+              Intent in = new Intent(c, Alert.class).putExtra("n", name);
+              return PendingIntent.getBroadcast(c, id, in, PendingIntent.FLAG_UPDATE_CURRENT | PendingIntent.FLAG_IMMUTABLE);
+            }
+
+            static void set(Context c, long when, PendingIntent p) {
+              AlarmManager a = c.getSystemService(AlarmManager.class);
+              if (Build.VERSION.SDK_INT >= 31 && !a.canScheduleExactAlarms()) {
+                a.setAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, when, p);
+                return;
+              }
+              PendingIntent open = PendingIntent.getActivity(c, 0, new Intent(c, Main.class), PendingIntent.FLAG_IMMUTABLE);
+              a.setAlarmClock(new AlarmManager.AlarmClockInfo(when, open), p);
+            }
+
+            static void schedule(Context c) {
+              for (int k = 0; k < 100; k++) c.getSystemService(AlarmManager.class).cancel(pending(c, k, ""));
+              List<String[]> l = items(routine(c));
+              if (l == null) return;
+              for (int k = 0; k < l.size(); k++) set(c, next(l.get(k)), pending(c, k, l.get(k)[2]));
+            }
+
+            Button button(LinearLayout box, String label, Runnable run) {
+              Button b = new Button(this);
+              b.setText(label);
+              b.setOnClickListener(v -> run.run());
+              box.addView(b);
+              return b;
+            }
+
+            void say(String s) {
+              reply.setText(s);
+              tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "a");
+            }
+
+            @Override
+            protected void onCreate(Bundle state) {
+              super.onCreate(state);
+              tts = new TextToSpeech(this, s -> {
+                if (s == TextToSpeech.SUCCESS) tts.setLanguage(new Locale("hi", "IN"));
+              });
+              if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
+              LinearLayout box = new LinearLayout(this);
+              box.setOrientation(LinearLayout.VERTICAL);
+              box.setPadding(40, 40, 40, 40);
+              reply = new TextView(this);
+              reply.setTextSize(22);
+              reply.setText("Assalam o alaikum, Mr. Aman! Hukam kijiye, Sir.");
+              box.addView(reply);
+              EditText cmd = new EditText(this);
+              cmd.setHint("Command: agla, routine, time");
+              box.addView(cmd);
+              button(box, "Hukam bhejein", () -> {
+                String q = cmd.getText().toString().toLowerCase();
+                List<String[]> l = items(routine(this));
+                if (q.contains("agla") && l != null && !l.isEmpty()) {
+                  String[] best = l.get(0);
+                  for (String[] i : l) if (next(i) < next(best)) best = i;
+                  say("Sir, agla kaam " + best[2] + " hai, " + best[0] + ":" + best[1] + " par.");
+                } else if (q.contains("routine")) say("Sir, aap ki routine:\n" + routine(this));
+                else if (q.contains("time")) say("Sir, abhi " + android.text.format.DateFormat.getTimeFormat(this).format(new Date()) + " hua hai.");
+                else say("Maafi Sir, yeh command mujhe nahi aati.");
+              });
+              EditText edit = new EditText(this);
+              edit.setText(routine(this));
+              box.addView(edit);
+              button(box, "Routine save karein", () -> {
+                String t = edit.getText().toString();
+                if (items(t) == null) { say("Sir, har line aise likhein: 22:30 Sone"); return; }
+                getSharedPreferences("r", 0).edit().putString("r", t).apply();
+                schedule(this);
+                say("Ji Sir, routine save ho gayi.");
+              });
+              button(box, "Test: 1 minute baad", () -> {
+                set(this, System.currentTimeMillis() + 60000, pending(this, 500, "test"));
+                say("Ji Sir, ek minute baad yaad dilaunga. Screen band kar ke dekhein.");
+              });
+              ScrollView scroll = new ScrollView(this);
+              scroll.addView(box);
+              setContentView(scroll);
+              schedule(this);
+            }
+
+            @Override
+            protected void onDestroy() {
+              tts.shutdown();
+              super.onDestroy();
+            }
+
+            public static class Alert extends BroadcastReceiver {
+              @Override
+              public void onReceive(Context c, Intent in) {
+                String name = in.getStringExtra("n");
+                String msg = "Mr. Aman, Sir! Aap ke " + name + " ka time ho gaya hai.";
+                NotificationManager nm = c.getSystemService(NotificationManager.class);
+                nm.createNotificationChannel(new NotificationChannel("a", "Yaad dihani", NotificationManager.IMPORTANCE_HIGH));
+                nm.notify(name.hashCode(), new Notification.Builder(c, "a")
+                    .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+                    .setContentTitle("Aman Assistant")
+                    .setContentText(msg)
+                    .setContentIntent(PendingIntent.getActivity(c, 0, new Intent(c, Main.class), PendingIntent.FLAG_IMMUTABLE))
+                    .setAutoCancel(true)
+                    .build());
+                if (!name.equals("test")) schedule(c);
+                PendingResult result = goAsync();
+                TextToSpeech[] t = new TextToSpeech[1];
+                t[0] = new TextToSpeech(c.getApplicationContext(), s -> {
+                  if (s != TextToSpeech.SUCCESS) return;
+                  t[0].setLanguage(new Locale("hi", "IN"));
+                  t[0].speak(msg, TextToSpeech.QUEUE_FLUSH, null, "a");
+                });
+                new Handler(Looper.getMainLooper()).postDelayed(() -> { t[0].shutdown(); result.finish(); }, 9000);
+              }
+            }
+
+            public static class Boot extends BroadcastReceiver {
+              @Override
+              public void onReceive(Context c, Intent in) { schedule(c); }
+            }
+          }
+          EOF
+      - run: gradle assembleDebug
+      - uses: actions/upload-artifact@v4
+        with:
+          name: aman-assistant
+          path: build/outputs/apk/debug/*.apk
