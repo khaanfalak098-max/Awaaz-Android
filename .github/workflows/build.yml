@@ -35,7 +35,7 @@ jobs:
               applicationId "com.aman.assistant"
               minSdk 26
               targetSdk 34
-              versionCode 4
+              versionCode 5
               versionName "1.0"
             }
           }
@@ -72,6 +72,9 @@ jobs:
 
           import android.app.*;
           import android.content.*;
+          import android.graphics.Canvas;
+          import android.graphics.Paint;
+          import android.view.View;
           import android.os.*;
           import android.speech.tts.TextToSpeech;
           import android.widget.*;
@@ -139,9 +142,82 @@ jobs:
               return b;
             }
 
+            static android.graphics.drawable.GradientDrawable card(int a, int b) {
+              android.graphics.drawable.GradientDrawable g = new android.graphics.drawable.GradientDrawable(
+                  android.graphics.drawable.GradientDrawable.Orientation.LEFT_RIGHT, new int[]{a, b});
+              g.setCornerRadius(48);
+              return g;
+            }
+
+            public static class Face extends View {
+              final Paint p = new Paint(Paint.ANTI_ALIAS_FLAG);
+              public Face(Context c) { super(c); }
+
+              void hand(Canvas g, double turn, float len, float width, int color) {
+                double a = turn * 2 * Math.PI;
+                float x = getWidth() / 2f, y = getHeight() / 2f;
+                p.setColor(color);
+                p.setStrokeWidth(width);
+                g.drawLine(x, y, x + (float) Math.sin(a) * len, y - (float) Math.cos(a) * len, p);
+              }
+
+              @Override
+              protected void onDraw(Canvas g) {
+                float x = getWidth() / 2f, y = getHeight() / 2f, r = Math.min(x, y) - 12;
+                p.setStrokeCap(Paint.Cap.ROUND);
+                p.setStyle(Paint.Style.FILL);
+                p.setColor(0xFF16233F);
+                g.drawCircle(x, y, r, p);
+                p.setStyle(Paint.Style.STROKE);
+                p.setStrokeWidth(10);
+                p.setColor(0xFFFFC94D);
+                g.drawCircle(x, y, r, p);
+                p.setStyle(Paint.Style.FILL);
+                p.setTextSize(r * 0.14f);
+                p.setTextAlign(Paint.Align.CENTER);
+                p.setColor(0xFFFFFFFF);
+                for (int n = 1; n <= 12; n++) {
+                  double a = n * Math.PI / 6;
+                  g.drawText(String.valueOf(n), x + (float) Math.sin(a) * r * 0.82f, y - (float) Math.cos(a) * r * 0.82f + r * 0.05f, p);
+                }
+                Calendar c = Calendar.getInstance();
+                int s = c.get(Calendar.SECOND), m = c.get(Calendar.MINUTE), h = c.get(Calendar.HOUR);
+                hand(g, (h + m / 60.0) / 12, r * 0.45f, 18, 0xFFFFFFFF);
+                hand(g, (m + s / 60.0) / 60, r * 0.65f, 11, 0xFF4DD0E1);
+                hand(g, s / 60.0, r * 0.72f, 5, 0xFFFF5252);
+                g.drawCircle(x, y, 14, p);
+                postInvalidateDelayed(1000);
+              }
+            }
+
             void say(String s) {
               reply.setText(s);
               tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "a");
+            }
+
+            static void voice(Context c, TextToSpeech t) {
+              String saved = c.getSharedPreferences("r", 0).getString("v", "");
+              try {
+                for (android.speech.tts.Voice v : t.getVoices()) if (v.getName().equals(saved)) t.setVoice(v);
+              } catch (Exception e) { }
+            }
+
+            void pickVoice() {
+              List<android.speech.tts.Voice> list = new ArrayList<>();
+              try {
+                for (android.speech.tts.Voice v : tts.getVoices()) {
+                  String lang = v.getLocale().getLanguage();
+                  if (lang.equals("hi") || lang.equals("ur")) list.add(v);
+                }
+              } catch (Exception e) { }
+              if (list.isEmpty()) { say("Sir, pehle phone mein Hindi ya Urdu voice download karein."); return; }
+              String[] names = new String[list.size()];
+              for (int k = 0; k < names.length; k++) names[k] = "Awaaz " + (k + 1) + " (" + list.get(k).getName() + ")";
+              new AlertDialog.Builder(this).setTitle("Sun kar chunein").setItems(names, (d, k) -> {
+                tts.setVoice(list.get(k));
+                getSharedPreferences("r", 0).edit().putString("v", list.get(k).getName()).apply();
+                say("Ji Sir, meri yeh awaaz kaisi hai?");
+              }).show();
             }
 
             void open(Intent in, String ok) {
@@ -223,7 +299,7 @@ jobs:
                       new org.json.JSONObject().put("parts", new org.json.JSONArray().put(new org.json.JSONObject().put("text",
                       "You are Aman's polite assistant. Reply briefly in Roman Urdu and call him Sir."))));
                   java.net.HttpURLConnection h = (java.net.HttpURLConnection) new java.net.URL(
-                      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite).openConnection();
+                      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite:generateContent").openConnection();
                   h.setConnectTimeout(15000);
                   h.setReadTimeout(40000);
                   h.setDoOutput(true);
@@ -271,7 +347,8 @@ jobs:
               tts = new TextToSpeech(this, s -> {
                 if (s != TextToSpeech.SUCCESS) return;
                 tts.setLanguage(new Locale("hi", "IN"));
-                tts.setPitch(0.85f);
+                tts.setPitch(1.0f);
+                voice(this, tts);
                 tts.setSpeechRate(0.9f);
                 say("Hello Sir! Bataiye, main kaise madad karoon?");
               });
@@ -282,10 +359,18 @@ jobs:
               ImageView logo = new ImageView(this);
               logo.setImageResource(R.drawable.logo);
               box.addView(logo, new LinearLayout.LayoutParams(-1, 240));
+              TextView title = new TextView(this);
+              title.setText("AMAN ASSISTANT");
+              title.setTextSize(22);
+              title.setGravity(17);
+              title.setLetterSpacing(0.2f);
+              title.setTextColor(0xFFFFFFFF);
+              box.addView(title);
+              box.addView(new Face(this), new LinearLayout.LayoutParams(-1, 600));
               TextClock clock = new TextClock(this);
-              clock.setFormat12Hour("hh:mm:ss a\nEEEE, d MMMM");
-              clock.setFormat24Hour("HH:mm:ss\nEEEE, d MMMM");
-              clock.setTextSize(28);
+              clock.setFormat12Hour("EEEE, d MMMM");
+              clock.setFormat24Hour("EEEE, d MMMM");
+              clock.setTextSize(16);
               clock.setTextColor(0xFF4DD0E1);
               clock.setGravity(android.view.Gravity.CENTER);
               box.addView(clock);
@@ -305,7 +390,7 @@ jobs:
               });
               button(box, "\uD83D\uDCDD Mere notes", () -> command("notes"));
               button(box, "\uD83D\uDCC2 File kholein", () -> command("file kholo"));
-              button(box, "\uD83D\uDD0A Awaaz badlein", () -> open(new Intent("com.android.settings.TTS_SETTINGS"), "Sir, female awaaz chunein."));
+              button(box, "\uD83D\uDD0A Awaaz badlein", () -> pickVoice());
               button(box, "\uD83E\uDDE0 AI key lagayein", () -> {
                 EditText key = new EditText(this);
                 new AlertDialog.Builder(this).setTitle("Gemini API key paste karein").setView(key)
@@ -331,13 +416,20 @@ jobs:
               box.setBackgroundColor(0xFF0B1630);
               reply.setTextColor(0xFFFFC94D);
               for (EditText e : new EditText[]{cmd, edit}) { e.setTextColor(0xFFFFFFFF); e.setHintTextColor(0xFF8FA3C7); }
-              int[] colors = {0xFF1565C0, 0xFF00897B, 0xFF6A1B9A, 0xFFD84315};
-              for (int k = 0, n = 0; k < box.getChildCount(); k++) {
-                if (box.getChildAt(k) instanceof Button) {
-                  Button x = (Button) box.getChildAt(k);
-                  x.setBackgroundTintList(android.content.res.ColorStateList.valueOf(colors[n++ % 4]));
+              for (int k = 0; k < box.getChildCount(); k++) {
+                View v = box.getChildAt(k);
+                if (v instanceof Button) {
+                  Button x = (Button) v;
+                  x.setBackground(card(0xFF2563EB, 0xFF7C3AED));
                   x.setTextColor(0xFFFFFFFF);
+                  x.setAllCaps(false);
+                  x.setTextSize(16);
+                } else if (v == reply || v instanceof EditText) {
+                  v.setBackground(card(0xFF16233F, 0xFF1D2D50));
+                  v.setPadding(36, 30, 36, 30);
                 }
+                LinearLayout.LayoutParams lp = (LinearLayout.LayoutParams) v.getLayoutParams();
+                lp.topMargin = 24;
               }
               ScrollView scroll = new ScrollView(this);
               scroll.setBackgroundColor(0xFF0B1630);
@@ -374,6 +466,7 @@ jobs:
                   if (s != TextToSpeech.SUCCESS) return;
                   t[0].setLanguage(new Locale("hi", "IN"));
                   t[0].setSpeechRate(1.1f);
+                  voice(c, t[0]);
                   for (int k = 0; k < 3; k++) t[0].speak(msg, TextToSpeech.QUEUE_ADD, null, "a" + k);
                 });
                 new Handler(Looper.getMainLooper()).postDelayed(result::finish, 9500);
