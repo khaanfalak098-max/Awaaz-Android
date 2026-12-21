@@ -13,7 +13,14 @@ jobs:
           gradle-version: '8.9'
       - name: Write app files
         run: |
-          mkdir -p src/main/java/com/aman/assistant
+          mkdir -p src/main/java/com/aman/assistant src/main/res/drawable
+          cat > src/main/res/drawable/logo.xml <<'EOF'
+          <vector xmlns:android="http://schemas.android.com/apk/res/android" android:width="96dp" android:height="96dp" android:viewportWidth="100" android:viewportHeight="100">
+            <path android:fillColor="#0B1630" android:pathData="M50,2a48,48 0,1 0,0.1 0z"/>
+            <path android:strokeColor="#FFC94D" android:strokeWidth="5" android:fillColor="#1565C0" android:pathData="M50,14a36,36 0,1 0,0.1 0z"/>
+            <path android:fillColor="#FFFFFF" android:pathData="M50,27L70,73H60L56,63H44L40,73H30ZM47,55H53L50,45Z"/>
+          </vector>
+          EOF
           cat > settings.gradle <<'EOF'
           pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }
           dependencyResolutionManagement { repositories { google(); mavenCentral() } }
@@ -28,19 +35,20 @@ jobs:
               applicationId "com.aman.assistant"
               minSdk 26
               targetSdk 34
-              versionCode 1
+              versionCode 4
               versionName "1.0"
             }
           }
           EOF
           cat > src/main/AndroidManifest.xml <<'EOF'
           <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+            <uses-permission android:name="android.permission.INTERNET"/>
             <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
             <uses-permission android:name="android.permission.USE_EXACT_ALARM"/>
             <uses-permission android:name="android.permission.SCHEDULE_EXACT_ALARM" android:maxSdkVersion="32"/>
             <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
-            <queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent></queries>
-            <application android:label="Aman Assistant" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+            <queries><intent><action android:name="android.intent.action.TTS_SERVICE"/></intent><intent><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent></queries>
+            <application android:label="Aman Assistant" android:icon="@drawable/logo" android:theme="@android:style/Theme.Material.Light.NoActionBar">
               <activity android:name=".Main" android:exported="true">
                 <intent-filter>
                   <action android:name="android.intent.action.MAIN"/>
@@ -136,16 +144,151 @@ jobs:
               tts.speak(s, TextToSpeech.QUEUE_FLUSH, null, "a");
             }
 
+            void open(Intent in, String ok) {
+              try { startActivity(in); say(ok); } catch (Exception e) { say("Maafi Sir, yeh khul nahi saka."); }
+            }
+
+            void command(String raw) {
+              String q = raw.toLowerCase().trim();
+              if (q.isEmpty()) return;
+              SharedPreferences pref = getSharedPreferences("r", 0);
+              String notes = pref.getString("notes", "");
+              if (q.startsWith("likho ")) {
+                pref.edit().putString("notes", notes + "- " + raw.trim().substring(6) + "\n").apply();
+                say("Ji Sir, likh liya.");
+                return;
+              }
+              if (q.contains("notes")) {
+                if (q.contains("mita")) { pref.edit().remove("notes").apply(); say("Ji Sir, notes mita diye."); }
+                else say(notes.isEmpty() ? "Sir, abhi koi note nahi hai." : "Sir, aap ke notes:\n" + notes);
+                return;
+              }
+              if (q.startsWith("file")) {
+                try {
+                  startActivityForResult(new Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 8);
+                  say("Ji Sir, file chunein.");
+                } catch (Exception e) { say("Maafi Sir, file nahi khuli."); }
+                return;
+              }
+              List<String[]> l = items(routine(this));
+              Matcher min = Pattern.compile("(\\d{1,4})\\s*min").matcher(q);
+              if (min.find()) {
+                set(this, System.currentTimeMillis() + Integer.parseInt(min.group(1)) * 60000L, pending(this, 501, "yaad dihani"));
+                say("Ji Sir, " + min.group(1) + " minute baad yaad dilaunga.");
+              } else if (q.contains("torch")) {
+                boolean on = !(q.contains("band") || q.contains("off"));
+                try {
+                  android.hardware.camera2.CameraManager cm = getSystemService(android.hardware.camera2.CameraManager.class);
+                  cm.setTorchMode(cm.getCameraIdList()[0], on);
+                  say(on ? "Ji Sir, torch on." : "Ji Sir, torch band.");
+                } catch (Exception e) { say("Maafi Sir, torch nahi chali."); }
+              } else if (q.contains("kholo") || q.startsWith("open ")) {
+                String want = q.replace("kholo", "").replace("open", "").replace(" ", "");
+                Intent all = new Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER);
+                for (android.content.pm.ResolveInfo r : getPackageManager().queryIntentActivities(all, 0)) {
+                  String label = r.loadLabel(getPackageManager()).toString().toLowerCase().replace(" ", "");
+                  if (!want.isEmpty() && label.contains(want)) {
+                    open(getPackageManager().getLaunchIntentForPackage(r.activityInfo.packageName), "Ji Sir, khol raha hoon.");
+                    return;
+                  }
+                }
+                say("Sir, is naam ki app nahi mili.");
+              } else if (q.contains("call")) {
+                open(new Intent(Intent.ACTION_DIAL), "Ji Sir, number milaiye.");
+              } else if (q.contains("agla") && l != null && !l.isEmpty()) {
+                String[] best = l.get(0);
+                for (String[] i : l) if (next(i) < next(best)) best = i;
+                say("Sir, agla kaam " + best[2] + " hai, " + best[0] + ":" + best[1] + " par.");
+              } else if (q.contains("routine")) say("Sir, aap ki routine:\n" + routine(this));
+              else if (q.contains("time")) say("Sir, abhi " + android.text.format.DateFormat.getTimeFormat(this).format(new Date()) + " hua hai.");
+              else if (q.contains("suno") || q.contains("salam") || q.contains("hello")) say("Ji Sir, Mr. Aman, hukam kijiye.");
+              else ask(raw);
+            }
+
+            final org.json.JSONArray chat = new org.json.JSONArray();
+
+            void ask(String text) {
+              String key = getSharedPreferences("r", 0).getString("k", "");
+              if (key.isEmpty()) {
+                open(new Intent(Intent.ACTION_VIEW, android.net.Uri.parse("https://www.google.com/search?q=" + android.net.Uri.encode(text))), "Sir, AI key nahi lagi, Google par dhoond raha hoon.");
+                return;
+              }
+              reply.setText("Ji Sir, soch raha hoon...");
+              new Thread(() -> {
+                String answer;
+                try {
+                  org.json.JSONObject user = turn("user", text);
+                  org.json.JSONArray all = new org.json.JSONArray(chat.toString()).put(user);
+                  org.json.JSONObject body = new org.json.JSONObject().put("contents", all).put("system_instruction",
+                      new org.json.JSONObject().put("parts", new org.json.JSONArray().put(new org.json.JSONObject().put("text",
+                      "You are Aman's polite assistant. Reply briefly in Roman Urdu and call him Sir."))));
+                  java.net.HttpURLConnection h = (java.net.HttpURLConnection) new java.net.URL(
+                      "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent").openConnection();
+                  h.setConnectTimeout(15000);
+                  h.setReadTimeout(40000);
+                  h.setDoOutput(true);
+                  h.setRequestProperty("Content-Type", "application/json");
+                  h.setRequestProperty("x-goog-api-key", key);
+                  h.getOutputStream().write(body.toString().getBytes("UTF-8"));
+                  int status = h.getResponseCode();
+                  if (status != 200) answer = "Maafi Sir, AI se jawab nahi mila. Error " + status;
+                  else {
+                    Scanner in = new Scanner(h.getInputStream(), "UTF-8").useDelimiter("\\A");
+                    answer = new org.json.JSONObject(in.next()).getJSONArray("candidates").getJSONObject(0)
+                        .getJSONObject("content").getJSONArray("parts").getJSONObject(0).getString("text").replace("*", "");
+                    synchronized (chat) {
+                      chat.put(user).put(turn("model", answer));
+                      while (chat.length() > 8) chat.remove(0);
+                    }
+                  }
+                } catch (Exception e) { answer = "Maafi Sir, internet ya AI mein masla hai."; }
+                String done = answer;
+                runOnUiThread(() -> { if (!isDestroyed()) say(done); });
+              }).start();
+            }
+
+            static org.json.JSONObject turn(String role, String text) throws org.json.JSONException {
+              return new org.json.JSONObject().put("role", role).put("parts",
+                  new org.json.JSONArray().put(new org.json.JSONObject().put("text", text)));
+            }
+
+            @Override
+            protected void onActivityResult(int code, int result, Intent data) {
+              super.onActivityResult(code, result, data);
+              if (code == 8 && data != null && data.getData() != null) {
+                open(new Intent(Intent.ACTION_VIEW).setDataAndType(data.getData(), getContentResolver().getType(data.getData()))
+                    .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION), "Ji Sir, file khol di.");
+                return;
+              }
+              if (code != 7 || data == null) return;
+              ArrayList<String> words = data.getStringArrayListExtra("android.speech.extra.RESULTS");
+              if (words != null && !words.isEmpty()) command(words.get(0));
+            }
+
             @Override
             protected void onCreate(Bundle state) {
               super.onCreate(state);
               tts = new TextToSpeech(this, s -> {
-                if (s == TextToSpeech.SUCCESS) tts.setLanguage(new Locale("hi", "IN"));
+                if (s != TextToSpeech.SUCCESS) return;
+                tts.setLanguage(new Locale("hi", "IN"));
+                tts.setPitch(0.85f);
+                tts.setSpeechRate(0.9f);
+                say("Hello Sir! Bataiye, main kaise madad karoon?");
               });
               if (Build.VERSION.SDK_INT >= 33) requestPermissions(new String[]{"android.permission.POST_NOTIFICATIONS"}, 1);
               LinearLayout box = new LinearLayout(this);
               box.setOrientation(LinearLayout.VERTICAL);
               box.setPadding(40, 40, 40, 40);
+              ImageView logo = new ImageView(this);
+              logo.setImageResource(R.drawable.logo);
+              box.addView(logo, new LinearLayout.LayoutParams(-1, 240));
+              TextClock clock = new TextClock(this);
+              clock.setFormat12Hour("hh:mm:ss a\nEEEE, d MMMM");
+              clock.setFormat24Hour("HH:mm:ss\nEEEE, d MMMM");
+              clock.setTextSize(28);
+              clock.setTextColor(0xFF4DD0E1);
+              clock.setGravity(android.view.Gravity.CENTER);
+              box.addView(clock);
               reply = new TextView(this);
               reply.setTextSize(22);
               reply.setText("Assalam o alaikum, Mr. Aman! Hukam kijiye, Sir.");
@@ -153,16 +296,23 @@ jobs:
               EditText cmd = new EditText(this);
               cmd.setHint("Command: agla, routine, time");
               box.addView(cmd);
-              button(box, "Hukam bhejein", () -> {
-                String q = cmd.getText().toString().toLowerCase();
-                List<String[]> l = items(routine(this));
-                if (q.contains("agla") && l != null && !l.isEmpty()) {
-                  String[] best = l.get(0);
-                  for (String[] i : l) if (next(i) < next(best)) best = i;
-                  say("Sir, agla kaam " + best[2] + " hai, " + best[0] + ":" + best[1] + " par.");
-                } else if (q.contains("routine")) say("Sir, aap ki routine:\n" + routine(this));
-                else if (q.contains("time")) say("Sir, abhi " + android.text.format.DateFormat.getTimeFormat(this).format(new Date()) + " hua hai.");
-                else say("Maafi Sir, yeh command mujhe nahi aati.");
+              button(box, "Hukam bhejein", () -> command(cmd.getText().toString()));
+              button(box, "\uD83C\uDFA4 Bol kar hukam dein", () -> {
+                Intent in = new Intent("android.speech.action.RECOGNIZE_SPEECH")
+                    .putExtra("android.speech.extra.LANGUAGE_MODEL", "free_form")
+                    .putExtra("android.speech.extra.LANGUAGE", "en-IN");
+                try { startActivityForResult(in, 7); } catch (Exception e) { say("Sir, is phone mein voice typing nahi mili."); }
+              });
+              button(box, "\uD83D\uDCDD Mere notes", () -> command("notes"));
+              button(box, "\uD83D\uDCC2 File kholein", () -> command("file kholo"));
+              button(box, "\uD83D\uDD0A Awaaz badlein", () -> open(new Intent("com.android.settings.TTS_SETTINGS"), "Sir, female awaaz chunein."));
+              button(box, "\uD83E\uDDE0 AI key lagayein", () -> {
+                EditText key = new EditText(this);
+                new AlertDialog.Builder(this).setTitle("Gemini API key paste karein").setView(key)
+                    .setPositiveButton("Save", (d, w) -> {
+                      getSharedPreferences("r", 0).edit().putString("k", key.getText().toString().trim()).apply();
+                      say("Ji Sir, AI key save ho gayi.");
+                    }).show();
               });
               EditText edit = new EditText(this);
               edit.setText(routine(this));
@@ -178,7 +328,20 @@ jobs:
                 set(this, System.currentTimeMillis() + 60000, pending(this, 500, "test"));
                 say("Ji Sir, ek minute baad yaad dilaunga. Screen band kar ke dekhein.");
               });
+              box.setBackgroundColor(0xFF0B1630);
+              reply.setTextColor(0xFFFFC94D);
+              for (EditText e : new EditText[]{cmd, edit}) { e.setTextColor(0xFFFFFFFF); e.setHintTextColor(0xFF8FA3C7); }
+              int[] colors = {0xFF1565C0, 0xFF00897B, 0xFF6A1B9A, 0xFFD84315};
+              for (int k = 0, n = 0; k < box.getChildCount(); k++) {
+                if (box.getChildAt(k) instanceof Button) {
+                  Button x = (Button) box.getChildAt(k);
+                  x.setBackgroundTintList(android.content.res.ColorStateList.valueOf(colors[n++ % 4]));
+                  x.setTextColor(0xFFFFFFFF);
+                }
+              }
               ScrollView scroll = new ScrollView(this);
+              scroll.setBackgroundColor(0xFF0B1630);
+              scroll.setFillViewport(true);
               scroll.addView(box);
               setContentView(scroll);
               schedule(this);
@@ -210,9 +373,11 @@ jobs:
                 t[0] = new TextToSpeech(c.getApplicationContext(), s -> {
                   if (s != TextToSpeech.SUCCESS) return;
                   t[0].setLanguage(new Locale("hi", "IN"));
-                  t[0].speak(msg, TextToSpeech.QUEUE_FLUSH, null, "a");
+                  t[0].setSpeechRate(1.1f);
+                  for (int k = 0; k < 3; k++) t[0].speak(msg, TextToSpeech.QUEUE_ADD, null, "a" + k);
                 });
-                new Handler(Looper.getMainLooper()).postDelayed(() -> { t[0].shutdown(); result.finish(); }, 9000);
+                new Handler(Looper.getMainLooper()).postDelayed(result::finish, 9500);
+                new Handler(Looper.getMainLooper()).postDelayed(() -> t[0].shutdown(), 30000);
               }
             }
 
