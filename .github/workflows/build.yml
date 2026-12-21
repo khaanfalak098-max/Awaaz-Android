@@ -223,7 +223,7 @@ jobs:
                       new org.json.JSONObject().put("parts", new org.json.JSONArray().put(new org.json.JSONObject().put("text",
                       "You are Aman's polite assistant. Reply briefly in Roman Urdu and call him Sir."))));
                   java.net.HttpURLConnection h = (java.net.HttpURLConnection) new java.net.URL(
-                      "https://generativelanguage.googleapis.com/v1beta/models/gemini-flash-latest:generateContent").openConnection();
+                      "https://generativelanguage.googleapis.com/v1beta/models/gemini-3.5-flash-lite).openConnection();
                   h.setConnectTimeout(15000);
                   h.setReadTimeout(40000);
                   h.setDoOutput(true);
